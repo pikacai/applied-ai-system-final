@@ -1,8 +1,14 @@
+import logging
+
 import streamlit as st
 
 # Step 1: Establish the Connection
 # Bring the logic-layer classes into the UI so buttons can call real methods.
 from pawpal_system import Owner, Pet, Scheduler, Task
+from advisor import CareAdvisor
+
+# Configure logging so retrieval and advisor calls show in the terminal.
+logging.basicConfig(level=logging.INFO, format="[%(name)s] %(message)s")
 
 st.set_page_config(page_title="PawPal+", page_icon="🐾", layout="centered")
 
@@ -197,3 +203,108 @@ if st.button("Generate schedule"):
         # full explanation in one copyable block.
         with st.expander("Full text summary (plan.explain())"):
             st.text(plan.explain())
+
+st.divider()
+
+# ---------------------------------------------------------------------------
+# AI Care Advisor — Retrieval-Augmented Generation (RAG)
+# ---------------------------------------------------------------------------
+st.subheader("💡 AI Care Advisor (RAG + Claude)")
+
+st.markdown(
+    """
+The advisor uses retrieval-augmented generation (RAG) to look up relevant
+pet-care knowledge and provide grounded advice. It works with or without an
+API key — without one, it gracefully degrades to retrieval-only mode.
+
+Set `ANTHROPIC_API_KEY` in your environment to enable Claude-powered advice.
+"""
+)
+
+if not owner.pets:
+    st.info("Add a pet first, then ask the advisor about their care.")
+else:
+    with st.form("advisor_form", clear_on_submit=True):
+        pet_names = [pet.name for pet in owner.pets]
+        selected_pet_name = st.selectbox(
+            "Ask about which pet?", pet_names, key="advisor_pet"
+        )
+        selected_pet = next(p for p in owner.pets if p.name == selected_pet_name)
+
+        question = st.text_area(
+            "Your question",
+            value="What are the best practices for caring for this pet?",
+            height=100,
+        )
+        ask_submitted = st.form_submit_button("Ask the Advisor")
+
+    if ask_submitted and question.strip():
+        # Initialize the advisor once per session.
+        if "advisor" not in st.session_state:
+            st.session_state.advisor = CareAdvisor()
+
+        advisor = st.session_state.advisor
+
+        with st.spinner("Retrieving knowledge and generating advice..."):
+            pet_description = f"{selected_pet.name}, a {selected_pet.species}"
+            advice = advisor.advise(question, pet_description=pet_description)
+
+        # Display the advice.
+        st.markdown("### 💬 Advice")
+        st.markdown(advice.answer)
+
+        # Show grounding status and sources.
+        col1, col2 = st.columns(2)
+        with col1:
+            if advice.grounded:
+                st.success("✓ Advice is grounded in knowledge base")
+            else:
+                st.warning("⚠️ Knowledge base didn't fully cover this question")
+
+        with col2:
+            if advice.sources_used:
+                st.info(f"📚 Sources: {', '.join(advice.sources_used)}")
+
+        # Show suggested tasks, if any.
+        if advice.suggested_tasks:
+            st.markdown("### 💡 Suggested Tasks")
+            st.markdown(
+                f"The advisor suggests {len(advice.suggested_tasks)} task(s) "
+                "that you can add to your schedule:"
+            )
+
+            for task_spec in advice.suggested_tasks:
+                col1, col2 = st.columns([3, 1])
+                with col1:
+                    st.markdown(
+                        f"**{task_spec.title}** ({task_spec.frequency}, {task_spec.priority} priority)"
+                    )
+                    st.markdown(f"Duration: {task_spec.duration_minutes} minutes")
+
+                with col2:
+                    if st.button(
+                        "Add task",
+                        key=f"add_{task_spec.title}_{selected_pet.name}",
+                    ):
+                        selected_pet.add_task(
+                            Task(
+                                title=task_spec.title,
+                                duration_minutes=task_spec.duration_minutes,
+                                priority=task_spec.priority,
+                                frequency=task_spec.frequency,
+                                time=task_spec.time or "",
+                            )
+                        )
+                        st.success(f"✓ Added '{task_spec.title}' for {selected_pet.name}")
+                        st.rerun()
+
+        # Show advisor mode (online vs. offline).
+        with st.expander("Details"):
+            mode_label = {
+                "claude": "AI-powered (Claude API)",
+                "offline": "Retrieval-only (no API key)",
+                "refusal": "Request declined",
+            }
+            st.markdown(f"**Mode:** {mode_label.get(advice.mode, advice.mode)}")
+            if advice.retrieved:
+                st.markdown(f"**Retrieval:** {len(advice.retrieved)} passages found")

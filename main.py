@@ -1,16 +1,34 @@
-"""Demo script for PawPal+ — a temporary testing ground.
+"""Demo script for PawPal+ — integrating deterministic scheduling with AI-grounded advice.
 
-Builds an owner with two pets and several care tasks, then exercises the
-smarter-scheduling algorithms (sorting, filtering, conflict detection, and
-recurring tasks) and prints today's plan to the terminal.
+Demonstrates:
+1. Setting up pets and tasks
+2. Using the AI Advisor to retrieve care recommendations
+3. Sorting, filtering, and conflict detection
+4. Generating an explainable daily plan
 
 Run with:  python main.py
+
+Note: Works with or without ANTHROPIC_API_KEY.
+  - With key: AI advisor generates grounded care suggestions via Claude
+  - Without key: Advisor falls back to retrieval-only summary (honest degradation)
 """
 
+import logging
+
 from pawpal_system import Owner, Pet, Scheduler, Task
+from advisor import CareAdvisor
+
+# Set up logging to show what the RAG and advisor are doing.
+logging.basicConfig(
+    level=logging.INFO,
+    format="[%(name)s] %(message)s",
+)
+logger = logging.getLogger(__name__)
 
 
 def main() -> None:
+    logger.info("Starting PawPal+ demo with RAG + AI Advisor")
+
     # An owner with a preferred start time for the day.
     owner = Owner(name="Sam", preferences={"day_start": "07:30"})
 
@@ -78,6 +96,52 @@ def main() -> None:
     print("=" * 56)
     plan = scheduler.generate_plan(tasks, owner.get_preferences())
     print(plan.explain())
+
+    # --- AI Advisor: Retrieval-Augmented Grounded Advice -------------------
+    print("\n" + "=" * 56)
+    print("AI Care Advisor (RAG + Claude)")
+    print("=" * 56)
+    advisor = CareAdvisor()
+    logger.info(f"Advisor online: {advisor.online}")
+
+    # Ask the advisor about senior dog care.
+    question = "What should I do to keep my senior dog comfortable and active?"
+    pet_desc = "Rex, a senior dog"
+    logger.info(f"Asking advisor: {question}")
+    advice = advisor.advise(question, pet_description=pet_desc)
+
+    print(f"\n📋 Question: {question}")
+    print(f"🐕 Pet: {pet_desc}")
+    print(f"\n💬 Advice (mode: {advice.mode}):")
+    print(f"   {advice.answer}")
+    print(f"\n✓ Grounded: {advice.grounded}")
+    print(f"📚 Sources used: {', '.join(advice.sources_used) if advice.sources_used else '(none)'}")
+
+    if advice.suggested_tasks:
+        print(f"\n💡 Suggested tasks from advisor:")
+        for task_spec in advice.suggested_tasks:
+            print(
+                f"  - {task_spec.title} ({task_spec.duration_minutes}min, "
+                f"{task_spec.priority}, {task_spec.frequency})"
+            )
+            # Convert advisor's suggestion into a real Task and add to Rex.
+            suggested = Task(
+                title=task_spec.title,
+                duration_minutes=task_spec.duration_minutes,
+                priority=task_spec.priority,
+                frequency=task_spec.frequency,
+                time=task_spec.time or "",
+                pet_name=rex.name,
+            )
+            rex.add_task(suggested)
+
+        # Re-run the plan with the new advisor-suggested tasks.
+        print(f"\n" + "=" * 56)
+        print(f"Updated Schedule for {owner.name} (with advisor suggestions)")
+        print("=" * 56)
+        updated_tasks = owner.get_all_tasks()
+        updated_plan = scheduler.generate_plan(updated_tasks, owner.get_preferences())
+        print(updated_plan.explain())
 
 
 if __name__ == "__main__":
